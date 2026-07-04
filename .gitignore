@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.pyc
+config.py
+Saksham_Bhardwaj_SDE_Backend_FullStack.pdf
+contacts.xlsx
+contacts2.xlsx
+tracking.xlsx
+.env

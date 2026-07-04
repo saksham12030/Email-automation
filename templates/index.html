@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Email Automation Dashboard</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <h1>📧 Email Automation Dashboard</h1>
+            <p class="subtitle">Manage contacts, send emails, track responses & follow-ups</p>
+        </header>
+
+        <!-- Stats Cards -->
+        <section class="stats-section">
+            <div class="stat-card" id="stat-contacts">
+                <div class="stat-number">-</div>
+                <div class="stat-label">Total Contacts</div>
+            </div>
+            <div class="stat-card" id="stat-sent">
+                <div class="stat-number">-</div>
+                <div class="stat-label">Emails Sent</div>
+            </div>
+            <div class="stat-card" id="stat-replied">
+                <div class="stat-number">-</div>
+                <div class="stat-label">Replied</div>
+            </div>
+            <div class="stat-card" id="stat-followups">
+                <div class="stat-number">-</div>
+                <div class="stat-label">Follow-ups Sent</div>
+            </div>
+            <div class="stat-card" id="stat-pending">
+                <div class="stat-number">-</div>
+                <div class="stat-label">Pending Follow-ups</div>
+            </div>
+        </section>
+
+        <!-- Tab Navigation -->
+        <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab('add-contacts')">➕ Add Contacts</button>
+            <button class="tab-btn" onclick="switchTab('tracking')">📊 Tracking Dashboard</button>
+            <button class="tab-btn" onclick="switchTab('run-automation')">🚀 Run Automation</button>
+        </div>
+
+        <!-- Tab 1: Add Contacts -->
+        <div id="tab-add-contacts" class="tab-content active">
+            <h2>➕ Add New Contacts</h2>
+            <p class="section-desc">Add contacts to the Excel file. These will be sent emails when you run the automation.</p>
+            
+            <div class="form-section">
+                <div class="table-input">
+                    <table id="contacts-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Company *</th>
+                                <th>Email *</th>
+                                <th>Name</th>
+                                <th>LinkedIn</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="contacts-body">
+                            <tr>
+                                <td>1</td>
+                                <td><input type="text" class="input-company" placeholder="Company name" required></td>
+                                <td><input type="email" class="input-email" placeholder="email@company.com" required></td>
+                                <td><input type="text" class="input-name" placeholder="Person name"></td>
+                                <td><input type="url" class="input-linkedin" placeholder="LinkedIn URL"></td>
+                                <td><button class="btn-remove" onclick="removeRow(this)" title="Remove">✕</button></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                
+                <div class="form-actions">
+                    <button class="btn btn-secondary" onclick="addRow()">➕ Add Row</button>
+                    <button class="btn btn-primary" onclick="submitContacts()">💾 Save All Contacts</button>
+                </div>
+                
+                <div id="add-result" class="result-box" style="display: none;"></div>
+            </div>
+        </div>
+
+        <!-- Tab 2: Tracking Dashboard -->
+        <div id="tab-tracking" class="tab-content">
+            <h2>📊 Tracking Dashboard</h2>
+            <p class="section-desc">Search and update the status of sent emails. Click "Update" to save changes.</p>
+            
+            <div class="search-section">
+                <input type="text" id="search-input" placeholder="Search by Company, Name, or Email..." oninput="searchTracking()">
+                <button class="btn btn-secondary" onclick="searchTracking()">🔍 Search</button>
+                <button class="btn btn-secondary" onclick="clearSearch()">✕ Clear</button>
+            </div>
+            
+            <div class="tracking-table-wrapper">
+                <table id="tracking-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Company</th>
+                            <th>Email</th>
+                            <th>Name</th>
+                            <th>Date Sent</th>
+                            <th>Status</th>
+                            <th>Follow-ups</th>
+                            <th>Last Follow-up</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tracking-body">
+                        <tr><td colspan="9" class="loading-row">Loading tracking data...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            
+            <div id="tracking-result" class="result-box" style="display: none;"></div>
+        </div>
+
+        <!-- Tab 3: Run Automation -->
+        <div id="tab-run-automation" class="tab-content">
+            <h2>🚀 Run Email Automation</h2>
+            <p class="section-desc">Click the button below to run the full automation: send initial emails to new contacts and send follow-ups to existing ones (3+ days old, max 3 follow-ups).</p>
+            
+            <div class="run-section">
+                <button class="btn btn-primary btn-large" onclick="runAutomation()" id="run-btn">
+                    🚀 Run Automation Now
+                </button>
+                <p class="run-hint">⚠️ Make sure <strong>TEST_MODE</strong> in <code>config.py</code> is set appropriately before running!</p>
+            </div>
+            
+            <div class="output-section">
+                <h3>📋 Output Log</h3>
+                <pre id="output-log"><span class="placeholder">Click "Run Automation Now" to see the output here...</span></pre>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // =================== TAB SWITCHING ====================
+        function switchTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+            
+            document.getElementById('tab-' + tabId).classList.add('active');
+            document.querySelector(`[onclick="switchTab('${tabId}')"]`).classList.add('active');
+            
+            if (tabId === 'tracking') {
+                searchTracking();
+            }
+        }
+
+        // =================== ADD CONTACTS ====================
+        let rowCount = 1;
+
+        function addRow() {
+            rowCount++;
+            const tbody = document.getElementById('contacts-body');
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${rowCount}</td>
+                <td><input type="text" class="input-company" placeholder="Company name" required></td>
+                <td><input type="email" class="input-email" placeholder="email@company.com" required></td>
+                <td><input type="text" class="input-name" placeholder="Person name"></td>
+                <td><input type="url" class="input-linkedin" placeholder="LinkedIn URL"></td>
+                <td><button class="btn-remove" onclick="removeRow(this)" title="Remove">✕</button></td>
+            `;
+            tbody.appendChild(tr);
+        }
+
+        function removeRow(btn) {
+            const row = btn.closest('tr');
+            const tbody = document.getElementById('contacts-body');
+            if (tbody.children.length > 1) {
+                row.remove();
+                renumberRows();
+            } else {
+                showResult('add-result', '⚠️ You need at least one row.', 'warning');
+            }
+        }
+
+        function renumberRows() {
+            const rows = document.querySelectorAll('#contacts-body tr');
+            rows.forEach((row, i) => {
+                row.cells[0].textContent = i + 1;
+            });
+            rowCount = rows.length;
+        }
+
+        async function submitContacts() {
+            const rows = document.querySelectorAll('#contacts-body tr');
+            const contacts = [];
+
+            for (const row of rows) {
+                const company = row.querySelector('.input-company').value.trim();
+                const email = row.querySelector('.input-email').value.trim();
+                const name = row.querySelector('.input-name').value.trim();
+                const linkedin = row.querySelector('.input-linkedin').value.trim();
+
+                if (!company || !email) continue;
+
+                contacts.push({ company, email, name, linkedin });
+            }
+
+            if (contacts.length === 0) {
+                showResult('add-result', '⚠️ Please fill in at least Company and Email.', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch('/add_contacts', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ contacts })
+                });
+
+                const data = await response.json();
+                if (data.success) {
+                    showResult('add-result', data.message + ` (Total: ${data.total_contacts} contacts)`, 'success');
+                    // Clear form
+                    document.getElementById('contacts-body').innerHTML = `
+                        <tr>
+                            <td>1</td>
+                            <td><input type="text" class="input-company" placeholder="Company name" required></td>
+                            <td><input type="email" class="input-email" placeholder="email@company.com" required></td>
+                            <td><input type="text" class="input-name" placeholder="Person name"></td>
+                            <td><input type="url" class="input-linkedin" placeholder="LinkedIn URL"></td>
+                            <td><button class="btn-remove" onclick="removeRow(this)" title="Remove">✕</button></td>
+                        </tr>
+                    `;
+                    rowCount = 1;
+                    loadStats();
+                } else {
+                    showResult('add-result', data.message, 'error');
+                }
+            } catch (err) {
+                showResult('add-result', '❌ Error: ' + err.message, 'error');
+            }
+        }
+
+        // =================== TRACKING DASHBOARD ====================
+        let trackingData = [];
+
+        async function searchTracking() {
+            const search = document.getElementById('search-input').value.trim();
+            const tbody = document.getElementById('tracking-body');
+            tbody.innerHTML = '<tr><td colspan="9" class="loading-row">Loading...</td></tr>';
+            
+            try {
+                const url = '/get_tracking' + (search ? '?search=' + encodeURIComponent(search) : '');
+                const response = await fetch(url);
+                const data = await response.json();
+                
+                if (data.success) {
+                    trackingData = data.records;
+                    renderTrackingTable(trackingData);
+                } else {
+                    tbody.innerHTML = `<tr><td colspan="9" class="error-row">❌ ${data.message}</td></tr>`;
+                }
+            } catch (err) {
+                tbody.innerHTML = `<tr><td colspan="9" class="error-row">❌ Error: ${err.message}</td></tr>`;
+            }
+        }
+
+        function renderTrackingTable(records) {
+            const tbody = document.getElementById('tracking-body');
+            
+            if (records.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="9" class="empty-row">📭 No records found</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = '';
+            records.forEach((record, i) => {
+                const tr = document.createElement('tr');
+                const statusOptions = ["Sent", "No Response", "Replied", "Follow-Up Sent", "Not Interested", "Invalid Email"];
+                const actualIndex = record._index;
+                
+                let statusDropdown = `<select class="status-select" data-actual-index="${actualIndex}">`;
+                statusOptions.forEach(opt => {
+                    const selected = record.Status === opt ? 'selected' : '';
+                    statusDropdown += `<option value="${opt}" ${selected}>${opt}</option>`;
+                });
+                statusDropdown += '</select>';
+
+                tr.innerHTML = `
+                    <td>${i + 1}</td>
+                    <td>${escapeHtml(record.Company)}</td>
+                    <td>${escapeHtml(record.Email)}</td>
+                    <td>${escapeHtml(record.Name || '-')}</td>
+                    <td>${record.Date_Sent ? record.Date_Sent : '-'}</td>
+                    <td>${statusDropdown}</td>
+                    <td>${record.Follow_Up_Count || 0}</td>
+                    <td>${record.Last_Follow_Up_Date || '-'}</td>
+                    <td><button class="btn btn-small btn-primary" onclick="updateStatus(${actualIndex})">Update</button></td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        async function updateStatus(index) {
+            const select = document.querySelector(`.status-select[data-actual-index="${index}"]`);
+            const newStatus = select.value;
+
+            try {
+                const response = await fetch('/update_status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ index, status: newStatus })
+                });
+
+                const data = await response.json();
+                if (data.success) {
+                    showResult('tracking-result', data.message, 'success');
+                    loadStats();
+                } else {
+                    showResult('tracking-result', data.message, 'error');
+                }
+            } catch (err) {
+                showResult('tracking-result', '❌ Error: ' + err.message, 'error');
+            }
+        }
+
+        function clearSearch() {
+            document.getElementById('search-input').value = '';
+            searchTracking();
+        }
+
+        // =================== RUN AUTOMATION (REAL-TIME STREAMING) ====================
+        function runAutomation() {
+            const btn = document.getElementById('run-btn');
+            const log = document.getElementById('output-log');
+            
+            btn.disabled = true;
+            btn.textContent = '⏳ Running...';
+            log.textContent = '';
+            
+            // Create EventSource to connect to the streaming endpoint
+            const eventSource = new EventSource('/run_automation?' + Date.now());
+            
+            eventSource.onmessage = function(event) {
+                const data = event.data;
+                
+                // Check for the done signal
+                if (data === '__DONE__') {
+                    eventSource.close();
+                    btn.disabled = false;
+                    btn.textContent = '🚀 Run Automation Now';
+                    // Refresh stats and tracking after completion
+                    loadStats();
+                    searchTracking();
+                    return;
+                }
+                
+                // Append the line to the output log
+                log.textContent += data + '\n';
+                // Auto-scroll to bottom
+                log.scrollTop = log.scrollHeight;
+            };
+            
+            eventSource.onerror = function() {
+                log.textContent += '⚠️ Connection lost. Reloading...\n';
+                eventSource.close();
+                btn.disabled = false;
+                btn.textContent = '🚀 Run Automation Now';
+                loadStats();
+                searchTracking();
+            };
+        }
+
+        // =================== STATS ====================
+        async function loadStats() {
+            try {
+                const response = await fetch('/get_stats');
+                const data = await response.json();
+                
+                if (data.success) {
+                    document.getElementById('stat-contacts').querySelector('.stat-number').textContent = data.stats.total_contacts;
+                    document.getElementById('stat-sent').querySelector('.stat-number').textContent = data.stats.total_sent;
+                    document.getElementById('stat-replied').querySelector('.stat-number').textContent = data.stats.total_replied;
+                    document.getElementById('stat-followups').querySelector('.stat-number').textContent = data.stats.total_follow_ups;
+                    document.getElementById('stat-pending').querySelector('.stat-number').textContent = data.stats.pending_follow_ups;
+                }
+            } catch (err) {
+                console.error('Failed to load stats:', err);
+            }
+        }
+
+        // =================== UTILITIES ====================
+        function showResult(elementId, message, type) {
+            const el = document.getElementById(elementId);
+            el.style.display = 'block';
+            el.className = 'result-box result-' + type;
+            el.textContent = message;
+            
+            setTimeout(() => {
+                el.style.display = 'none';
+            }, 8000);
+        }
+
+        function escapeHtml(text) {
+            if (!text) return '';
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // =================== INIT ====================
+        document.addEventListener('DOMContentLoaded', () => {
+            loadStats();
+        });
+    </script>
+</body>
+</html>
