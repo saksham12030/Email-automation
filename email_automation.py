@@ -493,7 +493,22 @@ def send_follow_ups(tracking_df):
             print(f"Invalid date for {company} ({email}) — Skipping follow-up check")
             continue
 
-        days_passed = (today - date_sent).days
+        # Determine reference date based on follow-up count
+        if follow_up_count == 0:
+            # First follow-up: count from initial Date_Sent
+            reference_date = date_sent
+        else:
+            # 2nd/3rd follow-up: count from Last_Follow_Up_Date
+            try:
+                last_fu_str = row.get("Last_Follow_Up_Date", "")
+                if last_fu_str and str(last_fu_str).lower() != "nan" and str(last_fu_str).strip():
+                    reference_date = pd.to_datetime(last_fu_str)
+                else:
+                    reference_date = date_sent  # fallback
+            except Exception:
+                reference_date = date_sent  # fallback
+
+        days_passed = (today - reference_date).days
 
         # Determine if follow-up is needed
         needs_follow_up = (

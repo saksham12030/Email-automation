@@ -288,7 +288,7 @@ def attach_resume(msg):
 
 def load_or_create_tracking():
     """Load existing tracking file or create new one"""
-    columns = ["Company", "Email", "LinkedIn", "Name", "Date_Sent", "Status", "Follow_Up_Count"]
+    columns = ["Company", "Email", "LinkedIn", "Name", "Date_Sent", "Status", "Follow_Up_Count", "Last_Follow_Up_Date"]
     
     if os.path.exists(TRACKING_FILE):
         try:
@@ -537,7 +537,8 @@ def main():
                 "Name": name if name else "",
                 "Date_Sent": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "Status": "Sent",
-                "Follow_Up_Count": 0
+                "Follow_Up_Count": 0,
+                "Last_Follow_Up_Date": ""
             }
             tracking_df = pd.concat([tracking_df, pd.DataFrame([new_row])], ignore_index=True)
             save_tracking(tracking_df)

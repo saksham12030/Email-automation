@@ -152,8 +152,24 @@ def main():
     for index, row in tracking_df.iterrows():
         status = str(row["Status"])
         date_sent = pd.to_datetime(row["Date_Sent"])
-        days_passed = (today - date_sent).days
         follow_up_count = int(row.get("Follow_Up_Count", 0))
+        
+        # Determine reference date based on follow-up count
+        if follow_up_count == 0:
+            # First follow-up: count from initial Date_Sent
+            reference_date = date_sent
+        else:
+            # 2nd/3rd follow-up: count from Last_Follow_Up_Date
+            try:
+                last_fu_str = row.get("Last_Follow_Up_Date", "")
+                if last_fu_str and str(last_fu_str).lower() != "nan" and str(last_fu_str).strip():
+                    reference_date = pd.to_datetime(last_fu_str)
+                else:
+                    reference_date = date_sent  # fallback
+            except Exception:
+                reference_date = date_sent  # fallback
+        
+        days_passed = (today - reference_date).days
         
         # Show status of each record
         print(f"   {row['Company']}: Status={status}, Days={days_passed}, Follow-ups={follow_up_count}")
@@ -189,6 +205,7 @@ def main():
             # Update tracking
             tracking_df.at[index, "Status"] = "Follow-Up Sent"
             tracking_df.at[index, "Follow_Up_Count"] = int(row.get("Follow_Up_Count", 0)) + 1
+            tracking_df.at[index, "Last_Follow_Up_Date"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             tracking_df.to_excel(TRACKING_FILE, index=False)
             
             sent_count += 1
