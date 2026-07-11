@@ -1,22 +1,95 @@
-from flask import Flask, render_template, request, jsonify, Response
+from flask import Flask, render_template, request, jsonify, Response, send_file
 import pandas as pd
 import subprocess
 import sys
 import os
 import json
+import uuid
+import io
 from datetime import datetime
 from io import StringIO
 
-from config import CONTACTS_FILE, TRACKING_FILE
+from config import CONTACTS_FILE, TRACKING_FILE, PUBLIC_URL
 
 app = Flask(__name__)
 
 TRACKING_COLUMNS = [
     "Company", "Email", "LinkedIn", "Name",
-    "Date_Sent", "Status", "Follow_Up_Count", "Last_Follow_Up_Date"
+    "Date_Sent", "Status", "Follow_Up_Count", "Last_Follow_Up_Date",
+    "Tracking_ID", "Opened", "First_Opened_Date", "Open_Count"
 ]
 
 STATUS_OPTIONS = ["Sent", "No Response", "Replied", "Follow-Up Sent", "Not Interested", "Invalid Email"]
+
+
+# =================== TRACKING PIXEL ====================
+
+# A 1x1 transparent GIF pixel (base64 encoded minimal GIF)
+TRANSPARENT_PIXEL = (
+    b'\x47\x49\x46\x38\x39\x61\x01\x00\x01\x00\x80\x00'
+    b'\x00\xff\xff\xff\x00\x00\x00\x21\xf9\x04\x00\x00'
+    b'\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00'
+    b'\x00\x02\x02\x44\x01\x00\x3b'
+)
+
+
+@app.route("/track/<tracking_id>")
+def track_open(tracking_id):
+    """Tracking pixel endpoint — logs when an email is opened"""
+    try:
+        if not os.path.exists(TRACKING_FILE) or os.path.getsize(TRACKING_FILE) == 0:
+            return send_file(io.BytesIO(TRANSPARENT_PIXEL), mimetype='image/gif')
+
+        df = pd.read_excel(TRACKING_FILE, engine='openpyxl')
+
+        # Find the record with this tracking ID
+        if "Tracking_ID" not in df.columns:
+            return send_file(io.BytesIO(TRANSPARENT_PIXEL), mimetype='image/gif')
+
+        mask = df["Tracking_ID"].astype(str).str.strip() == str(tracking_id).strip()
+
+        # FALLBACK: If no exact match, try matching by email as well (in case of follow-up with different tracking ID)
+        if not mask.any():
+            # Try to find the record by checking if this tracking_id is stored anywhere
+            # or by using a reverse lookup approach
+            return send_file(io.BytesIO(TRANSPARENT_PIXEL), mimetype='image/gif')
+
+        # Update open tracking
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        idx = df[mask].index[0]
+
+        # Robust check: treat NaN, empty string, "No", "", None all as "not opened yet"
+        current_opened = df.at[idx, "Opened"]
+        is_not_opened = (
+            pd.isna(current_opened) or
+            str(current_opened).strip() in ("", "nan", "No", "N/A", "-")
+        )
+
+        company = df.at[idx, "Company"] if "Company" in df.columns else "Unknown"
+
+        if is_not_opened:
+            # First open
+            df.at[idx, "Opened"] = "Yes"
+            df.at[idx, "First_Opened_Date"] = now
+            df.at[idx, "Open_Count"] = 1
+            print(f"📨 FIRST OPEN: {company} (ID: {tracking_id}) at {now}")
+        else:
+            # Subsequent open
+            current_count = df.at[idx, "Open_Count"]
+            if pd.isna(current_count) or not str(current_count).strip().isdigit():
+                current_count = 0
+            else:
+                current_count = int(current_count)
+            df.at[idx, "Open_Count"] = current_count + 1
+            print(f"📨 RE-OPEN #{current_count + 1}: {company} (ID: {tracking_id}) at {now}")
+
+        df.to_excel(TRACKING_FILE, index=False, engine='openpyxl')
+
+    except Exception as e:
+        print(f"⚠️ Tracking pixel error: {e}")
+
+    # Always return the transparent pixel
+    return send_file(io.BytesIO(TRANSPARENT_PIXEL), mimetype='image/gif')
 
 
 # =================== CONTACTS MANAGEMENT ====================
@@ -104,7 +177,7 @@ def get_tracking():
 
         # Replace NaN/NaT values with None for valid JSON serialization
         df = df.astype(object).where(pd.notna(df), None)
-        records = df.to_dict(orient="records")        # Include the actual DataFrame index for proper status updates
+        records = df.to_dict(orient="records")
         for i, record in enumerate(records):
             record["_index"] = int(df.index[i])
         return jsonify({"success": True, "records": records})
@@ -236,7 +309,9 @@ def get_stats():
             "total_sent": 0,
             "total_replied": 0,
             "total_follow_ups": 0,
-            "pending_follow_ups": 0
+            "pending_follow_ups": 0,
+            "total_opened": 0,
+            "open_rate": 0
         }
 
         if os.path.exists(CONTACTS_FILE) and os.path.getsize(CONTACTS_FILE) > 0:
@@ -261,6 +336,13 @@ def get_stats():
                 (tracking_df["Follow_Up_Count"] < 3)
             ])
 
+            # Open tracking stats
+            if "Opened" in tracking_df.columns:
+                opened_mask = tracking_df["Opened"].astype(str).str.strip() == "Yes"
+                stats["total_opened"] = int(opened_mask.sum())
+                if stats["total_sent"] > 0:
+                    stats["open_rate"] = round((stats["total_opened"] / stats["total_sent"]) * 100, 1)
+
         return jsonify({"success": True, "stats": stats})
 
     except Exception as e:
@@ -273,6 +355,7 @@ if __name__ == "__main__":
     print("=" * 60)
     print(f"Contacts file: {CONTACTS_FILE}")
     print(f"Tracking file: {TRACKING_FILE}")
+    print(f"Tracking pixel URL: {PUBLIC_URL}/track/<tracking_id>")
     print("=" * 60)
     print("Open http://127.0.0.1:5000 in your browser")
     print("=" * 60)

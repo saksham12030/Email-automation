@@ -1,6 +1,7 @@
 import smtplib
 import pandas as pd
 import time
+import uuid
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
@@ -15,11 +16,41 @@ from config import (
     CONTACTS_FILE, TRACKING_FILE, RESUME_FILE,
     EMAIL_DELAY_REAL, EMAIL_DELAY_TEST, TEST_MODE,
     YOUR_NAME, YOUR_PHONE, YOUR_LINKEDIN, YOUR_GITHUB,
-    USE_GOOGLE_SHEET, GOOGLE_SHEET_ID, SHEET_NAME
+    USE_GOOGLE_SHEET, GOOGLE_SHEET_ID, SHEET_NAME,
+    PUBLIC_URL
 )
 
 # Set delay based on mode
 EMAIL_DELAY = EMAIL_DELAY_TEST if TEST_MODE else EMAIL_DELAY_REAL
+
+# Tracking columns
+TRACKING_COLUMNS = [
+    "Company", "Email", "LinkedIn", "Name",
+    "Date_Sent", "Status", "Follow_Up_Count", "Last_Follow_Up_Date",
+    "Tracking_ID", "Opened", "First_Opened_Date", "Open_Count"
+]
+
+
+# =================== TRACKING PIXEL HELPER ====================
+
+def generate_tracking_id():
+    """Generate a unique tracking ID for each email"""
+    return str(uuid.uuid4())
+
+
+def get_tracking_pixel_html(tracking_id):
+    """Generate the invisible tracking pixel HTML to embed in email"""
+    pixel_url = f"{PUBLIC_URL}/track/{tracking_id}"
+    return f'<img src="{pixel_url}" width="1" height="1" style="display:none;width:1px!important;height:1px!important;" alt="" />'
+
+
+def get_email_body_with_pixel(company, name=None, tracking_id=None):
+    """Generate email body with embedded tracking pixel"""
+    body = get_email_body(company, name)
+    if tracking_id:
+        pixel = get_tracking_pixel_html(tracking_id)
+        body = body + f"\n\n{pixel}"
+    return body
 
 
 # =================== DATA LOADING FUNCTIONS ====================
@@ -288,20 +319,23 @@ def attach_resume(msg):
 
 def load_or_create_tracking():
     """Load existing tracking file or create new one"""
-    columns = ["Company", "Email", "LinkedIn", "Name", "Date_Sent", "Status", "Follow_Up_Count", "Last_Follow_Up_Date"]
-    
     if os.path.exists(TRACKING_FILE):
         try:
             if os.path.getsize(TRACKING_FILE) > 0:
-                return pd.read_excel(TRACKING_FILE, engine='openpyxl')
+                df = pd.read_excel(TRACKING_FILE, engine='openpyxl')
+                # Ensure all tracking columns exist
+                for col in TRACKING_COLUMNS:
+                    if col not in df.columns:
+                        df[col] = ""
+                return df
             else:
                 print("⚠️  Tracking file is empty. Creating new one...")
-                return pd.DataFrame(columns=columns)
+                return pd.DataFrame(columns=TRACKING_COLUMNS)
         except Exception as e:
             print(f"⚠️  Error reading tracking file: {e}")
-            return pd.DataFrame(columns=columns)
+            return pd.DataFrame(columns=TRACKING_COLUMNS)
     else:
-        return pd.DataFrame(columns=columns)
+        return pd.DataFrame(columns=TRACKING_COLUMNS)
 
 
 def save_tracking(df):
@@ -318,7 +352,7 @@ def is_already_sent(tracking_df, email):
 
 # =================== PREVIEW & SEND FUNCTIONS ====================
 
-def preview_email(to_email, company, name, subject, body):
+def preview_email(to_email, company, name, subject, body, tracking_id=None):
     """Print email preview in test mode"""
     print("\n" + "=" * 70)
     print("📧 EMAIL PREVIEW (TEST MODE)")
@@ -328,6 +362,8 @@ def preview_email(to_email, company, name, subject, body):
     print(f"Company: {company}")
     print(f"From:    {SENDER_EMAIL}")
     print(f"Subject: {subject}")
+    if tracking_id:
+        print(f"Tracking: {PUBLIC_URL}/track/{tracking_id}")
     print("-" * 70)
     print("Body:")
     print("-" * 70)
@@ -345,17 +381,20 @@ def send_email(to_email, company, linkedin, name=None):
 
     if not raw_emails:
         print(f"❌ No valid email addresses found in: {to_email}")
-        return False
+        return False, None
 
     subject = get_email_subject(company)
-    body = get_email_body(company, name)
+    
+    # Generate a single tracking ID for this email (shared across all recipients if multiple)
+    tracking_id = generate_tracking_id()
+    body = get_email_body_with_pixel(company, name, tracking_id)
 
     # TEST MODE — Just preview, don't send
     if TEST_MODE:
         for addr in raw_emails:
-            preview_email(addr, company, name, subject, body)
+            preview_email(addr, company, name, subject, body, tracking_id)
         print("✅ [TEST MODE] Email simulated successfully!")
-        return True
+        return True, tracking_id
 
     # REAL MODE — Send with connection reuse for efficiency
     all_success = True
@@ -370,11 +409,16 @@ def send_email(to_email, company, linkedin, name=None):
         for addr in raw_emails:
             try:
                 # Create fresh message for each recipient
-                msg = MIMEMultipart()
+                msg = MIMEMultipart("alternative")
                 msg["From"] = SENDER_EMAIL
                 msg["To"] = addr
                 msg["Subject"] = subject
-                msg.attach(MIMEText(body, "plain"))
+                
+                # Plain text version (without pixel)
+                msg.attach(MIMEText(body.replace(get_tracking_pixel_html(tracking_id), ""), "plain"))
+                # HTML version (with tracking pixel)
+                html_body = body.replace('\n', '<br>\n')
+                msg.attach(MIMEText(html_body, "html"))
 
                 # Attach resume
                 if not attach_resume(msg):
@@ -384,7 +428,7 @@ def send_email(to_email, company, linkedin, name=None):
 
                 # Send email
                 server.sendmail(SENDER_EMAIL, addr, msg.as_string())
-                print(f"   ✅ Sent to: {addr}")
+                print(f"   ✅ Sent to: {addr} (Tracking: {tracking_id[:8]}...)")
 
             except smtplib.SMTPRecipientsRefused as e:
                 print(f"   ❌ Recipient refused: {addr} - {str(e)}")
@@ -399,13 +443,13 @@ def send_email(to_email, company, linkedin, name=None):
     except smtplib.SMTPAuthenticationError:
         print(f"❌ SMTP Authentication failed! Check your email/password in config.py")
         print("   💡 Make sure you're using an App Password, not your regular password")
-        return False
+        return False, None
     except smtplib.SMTPConnectError as e:
         print(f"❌ SMTP Connection error: {str(e)}")
-        return False
+        return False, None
     except Exception as e:
         print(f"❌ SMTP error: {str(e)}")
-        return False
+        return False, None
     finally:
         # Always close connection
         if server:
@@ -414,7 +458,7 @@ def send_email(to_email, company, linkedin, name=None):
             except Exception:
                 pass
 
-    return all_success
+    return all_success, tracking_id
 
 
 # =================== MAIN FUNCTION ====================
@@ -434,6 +478,7 @@ def main():
     else:
         print("📊 DATA SOURCE: Local Excel File")
     
+    print(f"📡 Tracking pixel: {PUBLIC_URL}/track/<id>")
     print("=" * 70)
     
     # Check resume exists
@@ -528,7 +573,9 @@ def main():
             print(f"   👤 Name: {name}")
         print(f"   🕐 Time: {datetime.now().strftime('%H:%M:%S')}")
         
-        if send_email(email, company, linkedin, name):
+        success, tracking_id = send_email(email, company, linkedin, name)
+        
+        if success:
             # Add to tracking
             new_row = {
                 "Company": company,
@@ -538,7 +585,11 @@ def main():
                 "Date_Sent": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "Status": "Sent",
                 "Follow_Up_Count": 0,
-                "Last_Follow_Up_Date": ""
+                "Last_Follow_Up_Date": "",
+                "Tracking_ID": tracking_id if tracking_id else "",
+                "Opened": "",
+                "First_Opened_Date": "",
+                "Open_Count": ""
             }
             tracking_df = pd.concat([tracking_df, pd.DataFrame([new_row])], ignore_index=True)
             save_tracking(tracking_df)

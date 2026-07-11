@@ -11,7 +11,7 @@
         <!-- Header -->
         <header class="header">
             <h1>📧 Email Automation Dashboard</h1>
-            <p class="subtitle">Manage contacts, send emails, track responses & follow-ups</p>
+            <p class="subtitle">Manage contacts, send emails, track responses, follow-ups & opens</p>
         </header>
 
         <!-- Stats Cards -->
@@ -23,6 +23,14 @@
             <div class="stat-card" id="stat-sent">
                 <div class="stat-number">-</div>
                 <div class="stat-label">Emails Sent</div>
+            </div>
+            <div class="stat-card" id="stat-opened">
+                <div class="stat-number">-</div>
+                <div class="stat-label">Opened</div>
+            </div>
+            <div class="stat-card" id="stat-openrate">
+                <div class="stat-number">-</div>
+                <div class="stat-label">Open Rate</div>
             </div>
             <div class="stat-card" id="stat-replied">
                 <div class="stat-number">-</div>
@@ -88,7 +96,7 @@
         <!-- Tab 2: Tracking Dashboard -->
         <div id="tab-tracking" class="tab-content">
             <h2>📊 Tracking Dashboard</h2>
-            <p class="section-desc">Search and update the status of sent emails. Click "Update" to save changes.</p>
+            <p class="section-desc">Search and update the status of sent emails. The <strong>Opened</strong> column shows if the recipient opened your email (tracked via invisible pixel).</p>
             
             <div class="search-section">
                 <input type="text" id="search-input" placeholder="Search by Company, Name, or Email..." oninput="searchTracking()">
@@ -106,13 +114,16 @@
                             <th>Name</th>
                             <th>Date Sent</th>
                             <th>Status</th>
+                            <th>Opened</th>
+                            <th>First Opened</th>
+                            <th>Opens</th>
                             <th>Follow-ups</th>
                             <th>Last Follow-up</th>
                             <th>Action</th>
                         </tr>
                     </thead>
                     <tbody id="tracking-body">
-                        <tr><td colspan="9" class="loading-row">Loading tracking data...</td></tr>
+                        <tr><td colspan="12" class="loading-row">Loading tracking data...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -247,7 +258,7 @@
         async function searchTracking() {
             const search = document.getElementById('search-input').value.trim();
             const tbody = document.getElementById('tracking-body');
-            tbody.innerHTML = '<tr><td colspan="9" class="loading-row">Loading...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="12" class="loading-row">Loading...</td></tr>';
             
             try {
                 const url = '/get_tracking' + (search ? '?search=' + encodeURIComponent(search) : '');
@@ -258,10 +269,10 @@
                     trackingData = data.records;
                     renderTrackingTable(trackingData);
                 } else {
-                    tbody.innerHTML = `<tr><td colspan="9" class="error-row">❌ ${data.message}</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="12" class="error-row">❌ ${data.message}</td></tr>`;
                 }
             } catch (err) {
-                tbody.innerHTML = `<tr><td colspan="9" class="error-row">❌ Error: ${err.message}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="12" class="error-row">❌ Error: ${err.message}</td></tr>`;
             }
         }
 
@@ -269,7 +280,7 @@
             const tbody = document.getElementById('tracking-body');
             
             if (records.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="9" class="empty-row">📭 No records found</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="12" class="empty-row">📭 No records found</td></tr>';
                 return;
             }
 
@@ -286,6 +297,11 @@
                 });
                 statusDropdown += '</select>';
 
+                // Open tracking display
+                const opened = record.Opened === "Yes" ? "✅ Yes" : (record.Opened && record.Opened !== "" ? record.Opened : "⏳ No");
+                const firstOpened = record.First_Opened_Date || '-';
+                const openCount = record.Open_Count || 0;
+
                 tr.innerHTML = `
                     <td>${i + 1}</td>
                     <td>${escapeHtml(record.Company)}</td>
@@ -293,6 +309,9 @@
                     <td>${escapeHtml(record.Name || '-')}</td>
                     <td>${record.Date_Sent ? record.Date_Sent : '-'}</td>
                     <td>${statusDropdown}</td>
+                    <td class="${record.Opened === 'Yes' ? 'opened-yes' : 'opened-no'}">${opened}</td>
+                    <td>${firstOpened}</td>
+                    <td>${openCount}</td>
                     <td>${record.Follow_Up_Count || 0}</td>
                     <td>${record.Last_Follow_Up_Date || '-'}</td>
                     <td><button class="btn btn-small btn-primary" onclick="updateStatus(${actualIndex})">Update</button></td>
@@ -383,6 +402,10 @@
                     document.getElementById('stat-replied').querySelector('.stat-number').textContent = data.stats.total_replied;
                     document.getElementById('stat-followups').querySelector('.stat-number').textContent = data.stats.total_follow_ups;
                     document.getElementById('stat-pending').querySelector('.stat-number').textContent = data.stats.pending_follow_ups;
+                    
+                    // Open tracking stats
+                    document.getElementById('stat-opened').querySelector('.stat-number').textContent = data.stats.total_opened;
+                    document.getElementById('stat-openrate').querySelector('.stat-number').textContent = data.stats.open_rate + '%';
                 }
             } catch (err) {
                 console.error('Failed to load stats:', err);
