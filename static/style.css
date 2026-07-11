@@ -380,6 +380,16 @@ pre {
     color: #fcd34d;
 }
 
+/* =================== OPEN TRACKING =================== */
+.opened-yes {
+    color: #10b981;
+    font-weight: 600;
+}
+
+.opened-no {
+    color: #94a3b8;
+}
+
 /* =================== TABLE STATUS ROWS =================== */
 .loading-row,
 .empty-row,

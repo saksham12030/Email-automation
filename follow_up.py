@@ -1,6 +1,7 @@
 import smtplib
 import pandas as pd
 import time
+import uuid
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
@@ -12,12 +13,34 @@ from config import (
     SENDER_EMAIL, SENDER_PASSWORD, SMTP_SERVER, SMTP_PORT,
     TRACKING_FILE, RESUME_FILE, EMAIL_DELAY_REAL, EMAIL_DELAY_TEST,
     FOLLOW_UP_DAYS, FOLLOW_UP_DAYS_TEST, TEST_MODE, MAX_FOLLOW_UPS,
-    YOUR_NAME, YOUR_PHONE, YOUR_LINKEDIN, YOUR_GITHUB
+    YOUR_NAME, YOUR_PHONE, YOUR_LINKEDIN, YOUR_GITHUB,
+    PUBLIC_URL
 )
 
 # Set values based on mode
 EMAIL_DELAY = EMAIL_DELAY_TEST if TEST_MODE else EMAIL_DELAY_REAL
 DAYS_THRESHOLD = FOLLOW_UP_DAYS_TEST if TEST_MODE else FOLLOW_UP_DAYS
+
+
+# =================== TRACKING PIXEL HELPER ====================
+
+def generate_tracking_id():
+    """Generate a unique tracking ID for each email"""
+    return str(uuid.uuid4())
+
+
+def get_tracking_pixel_html(tracking_id):
+    """Generate the invisible tracking pixel HTML to embed in email"""
+    pixel_url = f"{PUBLIC_URL}/track/{tracking_id}"
+    return f'<img src="{pixel_url}" width="1" height="1" style="display:none;width:1px!important;height:1px!important;" alt="" />'
+
+
+def get_follow_up_body_with_pixel(body, tracking_id=None):
+    """Append tracking pixel to follow-up email body"""
+    if tracking_id:
+        pixel = get_tracking_pixel_html(tracking_id)
+        return body + f"\n\n{pixel}"
+    return body
 
 
 def get_follow_up_subject(company):
@@ -53,7 +76,7 @@ LinkedIn: {YOUR_LINKEDIN}
     return body
 
 
-def preview_email(to_email, company, subject, body):
+def preview_email(to_email, company, subject, body, tracking_id=None):
     """Print email preview in test mode"""
     print("\n" + "=" * 60)
     print("FOLLOW-UP EMAIL PREVIEW (TEST MODE)")
@@ -61,6 +84,8 @@ def preview_email(to_email, company, subject, body):
     print(f"To:      {to_email}")
     print(f"From:    {SENDER_EMAIL}")
     print(f"Subject: {subject}")
+    if tracking_id:
+        print(f"Tracking: {PUBLIC_URL}/track/{tracking_id}")
     print("-" * 60)
     print("Body:")
     print("-" * 60)
@@ -90,28 +115,36 @@ def attach_resume(msg):
 
 
 def send_follow_up(to_email, company, name=None):
-    """Send follow-up email to a single recipient"""
+    """Send follow-up email to a single recipient with tracking pixel"""
     
     subject = get_follow_up_subject(company)
     body = get_follow_up_body(company, name)
     
+    # Generate tracking ID
+    tracking_id = generate_tracking_id()
+    body_with_pixel = get_follow_up_body_with_pixel(body, tracking_id)
+    
     # TEST MODE
     if TEST_MODE:
-        preview_email(to_email, company, subject, body)
+        preview_email(to_email, company, subject, body_with_pixel, tracking_id)
         print("[TEST MODE] Follow-up simulated successfully!")
-        return True
+        return True, tracking_id
     
     # REAL MODE
     try:
-        msg = MIMEMultipart()
+        msg = MIMEMultipart("alternative")
         msg["From"] = SENDER_EMAIL
         msg["To"] = to_email
         msg["Subject"] = subject
         
+        # Plain text version (without pixel)
         msg.attach(MIMEText(body, "plain"))
+        # HTML version (with tracking pixel)
+        html_body = body_with_pixel.replace('\n', '<br>\n')
+        msg.attach(MIMEText(html_body, "html"))
         
         if not attach_resume(msg):
-            return False
+            return False, None
         
         server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT)
         server.starttls()
@@ -119,11 +152,11 @@ def send_follow_up(to_email, company, name=None):
         server.sendmail(SENDER_EMAIL, to_email, msg.as_string())
         server.quit()
         
-        return True
+        return True, tracking_id
         
     except Exception as e:
         print(f"Error sending to {to_email}: {str(e)}")
-        return False
+        return False, None
 
 
 def main():
@@ -134,6 +167,7 @@ def main():
         print(f"   (Follow-up threshold: {DAYS_THRESHOLD} days for testing)")
     else:
         print("RUNNING IN REAL MODE — Emails will be sent!")
+    print(f"TRACKING PIXEL: {PUBLIC_URL}/track/<id>")
     print("=" * 60)
     
     # Load tracking file
@@ -201,11 +235,16 @@ def main():
 
         print(f"\nSending follow-up to: {company} ({email})...")
         
-        if send_follow_up(email, company, follow_up_name):
+        success, tracking_id = send_follow_up(email, company, follow_up_name)
+        
+        if success:
             # Update tracking
             tracking_df.at[index, "Status"] = "Follow-Up Sent"
             tracking_df.at[index, "Follow_Up_Count"] = int(row.get("Follow_Up_Count", 0)) + 1
             tracking_df.at[index, "Last_Follow_Up_Date"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            # CRITICAL: Save the new tracking ID so follow-up opens can be tracked
+            if tracking_id:
+                tracking_df.at[index, "Tracking_ID"] = tracking_id
             tracking_df.to_excel(TRACKING_FILE, index=False)
             
             sent_count += 1

@@ -1,6 +1,7 @@
 import smtplib
 import pandas as pd
 import time
+import uuid
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
@@ -14,7 +15,8 @@ from config import (
     CONTACTS_FILE, TRACKING_FILE, RESUME_FILE,
     EMAIL_DELAY_REAL, EMAIL_DELAY_TEST, TEST_MODE,
     FOLLOW_UP_DAYS, FOLLOW_UP_DAYS_TEST, MAX_FOLLOW_UPS,
-    YOUR_NAME, YOUR_PHONE, YOUR_LINKEDIN, YOUR_GITHUB
+    YOUR_NAME, YOUR_PHONE, YOUR_LINKEDIN, YOUR_GITHUB,
+    PUBLIC_URL
 )
 
 # Set values based on mode
@@ -22,10 +24,32 @@ EMAIL_DELAY = EMAIL_DELAY_TEST if TEST_MODE else EMAIL_DELAY_REAL
 DAYS_THRESHOLD = FOLLOW_UP_DAYS_TEST if TEST_MODE else FOLLOW_UP_DAYS
 
 
+# =================== TRACKING PIXEL HELPER ====================
+
+def generate_tracking_id():
+    """Generate a unique tracking ID for each email"""
+    return str(uuid.uuid4())
+
+
+def get_tracking_pixel_html(tracking_id):
+    """Generate the invisible tracking pixel HTML to embed in email"""
+    pixel_url = f"{PUBLIC_URL}/track/{tracking_id}"
+    return f'<img src="{pixel_url}" width="1" height="1" style="display:none;width:1px!important;height:1px!important;" alt="" />'
+
+
+def get_email_body_with_pixel(body, tracking_id=None):
+    """Append tracking pixel to email body"""
+    if tracking_id:
+        pixel = get_tracking_pixel_html(tracking_id)
+        return body + f"\n\n{pixel}"
+    return body
+
+
 # =================== TRACKING COLUMNS ====================
 TRACKING_COLUMNS = [
     "Company", "Email", "LinkedIn", "Name",
-    "Date_Sent", "Status", "Follow_Up_Count", "Last_Follow_Up_Date"
+    "Date_Sent", "Status", "Follow_Up_Count", "Last_Follow_Up_Date",
+    "Tracking_ID", "Opened", "First_Opened_Date", "Open_Count"
 ]
 
 
@@ -141,7 +165,7 @@ def get_email_body(company, name=None):
 
     body = f"""{greeting}
 
-I came across {company} and was really impressed by the work you all are doing. I'm a backend engineer with around 1.5 years of experience building fintech systems at MobiKwik and Stashfin — working on live transaction debugging, REST/gRPC APIs for compliance, and incident automation.
+I came across {company} and was really impressed by the work you all are doing. I'm a backend engineer with around 1.5 years of industry experience (including internship) building fintech systems at MobiKwik and Stashfin — working on live transaction debugging, REST/gRPC APIs for compliance, and incident automation.
 
 My go-to stack is Node.js, Python, PostgreSQL, MongoDB, Docker, and gRPC.
 
@@ -151,7 +175,7 @@ Resume attached for reference.
 
 Looking forward to hearing from you!
 
-Best,
+Best Regards,
 {YOUR_NAME}
 Phone: {YOUR_PHONE}
 LinkedIn: {YOUR_LINKEDIN}
@@ -183,7 +207,7 @@ def get_follow_up_body(company, attempt=1, name=None):
 
 Just following up on my previous note — wanted to make sure it didn't get buried!
 
-I'm a backend engineer (MobiKwik, Stashfin) who really enjoys building APIs, debugging production issues, and working with Node.js, Python, and databases.
+I'm a Software engineer (MobiKwik, Stashfin) who really enjoys building APIs, debugging production issues, and working with Node.js, Python, and databases.
 
 If there's a potential fit at {company}, I'd love to explore — whether that's a quick chat, an assignment, or anything else that works for you.
 
@@ -191,7 +215,7 @@ Resume attached just in case.
 
 Thanks for your time!
 
-Best,
+BBest Regards,
 {YOUR_NAME}
 Phone: {YOUR_PHONE}
 LinkedIn: {YOUR_LINKEDIN}
@@ -207,7 +231,7 @@ If you think I could be useful, I'd be happy to chat or take any test you have. 
 
 Resume attached.
 
-Best,
+Best Regards,
 {YOUR_NAME}
 Phone: {YOUR_PHONE}
 LinkedIn: {YOUR_LINKEDIN}
@@ -223,7 +247,7 @@ If nothing right now, I completely understand. Wishing you all the best!
 
 Resume attached for reference.
 
-Best,
+Best Regards,
 {YOUR_NAME}
 Phone: {YOUR_PHONE}
 LinkedIn: {YOUR_LINKEDIN}
@@ -264,7 +288,7 @@ def attach_resume(msg):
         return False
 
 
-def preview_email(to_email, company, name, subject, body, email_type="Initial"):
+def preview_email(to_email, company, name, subject, body, email_type="Initial", tracking_id=None):
     """Print email preview in test mode"""
     print("\n" + "=" * 70)
     print(f"{email_type.upper()} EMAIL PREVIEW (TEST MODE)")
@@ -274,6 +298,8 @@ def preview_email(to_email, company, name, subject, body, email_type="Initial"):
     print(f"Company: {company}")
     print(f"From:    {SENDER_EMAIL}")
     print(f"Subject: {subject}")
+    if tracking_id:
+        print(f"Tracking: {PUBLIC_URL}/track/{tracking_id}")
     print("-" * 70)
     print("Body:")
     print("-" * 70)
@@ -284,13 +310,13 @@ def preview_email(to_email, company, name, subject, body, email_type="Initial"):
 
 
 def send_email(to_email, company, linkedin="", name=None, email_type="initial", follow_up_attempt=0):
-    """Send email — handles both initial and follow-up emails"""
+    """Send email — handles both initial and follow-up emails with tracking pixel"""
 
     raw_emails = [e.strip() for e in to_email.replace(';', ',').split(',') if '@' in e.strip()]
 
     if not raw_emails:
         print(f"No valid email addresses found in: {to_email}")
-        return False
+        return False, None
 
     if email_type == "initial":
         subject = get_email_subject(company)
@@ -301,12 +327,16 @@ def send_email(to_email, company, linkedin="", name=None, email_type="initial", 
         body = get_follow_up_body(company, follow_up_attempt, name)
         type_label = f"Follow-Up ({follow_up_attempt})"
 
+    # Generate tracking ID for this email
+    tracking_id = generate_tracking_id()
+    body_with_pixel = get_email_body_with_pixel(body, tracking_id)
+
     # TEST MODE
     if TEST_MODE:
         for addr in raw_emails:
-            preview_email(addr, company, name, subject, body, type_label)
+            preview_email(addr, company, name, subject, body_with_pixel, type_label, tracking_id)
         print(f"[TEST MODE] {type_label} email simulated successfully!")
-        return True
+        return True, tracking_id
 
     # REAL MODE
     all_success = True
@@ -319,11 +349,16 @@ def send_email(to_email, company, linkedin="", name=None, email_type="initial", 
 
         for addr in raw_emails:
             try:
-                msg = MIMEMultipart()
+                msg = MIMEMultipart("alternative")
                 msg["From"] = SENDER_EMAIL
                 msg["To"] = addr
                 msg["Subject"] = subject
+
+                # Plain text version (without pixel)
                 msg.attach(MIMEText(body, "plain"))
+                # HTML version (with tracking pixel)
+                html_body = body_with_pixel.replace('\n', '<br>\n')
+                msg.attach(MIMEText(html_body, "html"))
 
                 if not attach_resume(msg):
                     print(f"   Skipping {addr} - Resume attachment failed")
@@ -331,7 +366,7 @@ def send_email(to_email, company, linkedin="", name=None, email_type="initial", 
                     continue
 
                 server.sendmail(SENDER_EMAIL, addr, msg.as_string())
-                print(f"   {type_label} sent to: {addr}")
+                print(f"   {type_label} sent to: {addr} (Tracking: {tracking_id[:8]}...)")
 
             except Exception as e:
                 print(f"   Failed to send to {addr}: {str(e)}")
@@ -340,10 +375,10 @@ def send_email(to_email, company, linkedin="", name=None, email_type="initial", 
     except smtplib.SMTPAuthenticationError:
         print(f"SMTP Authentication failed! Check your email/password in config.py")
         print("   Make sure you're using an App Password, not your regular password")
-        return False
+        return False, None
     except Exception as e:
         print(f"SMTP error: {str(e)}")
-        return False
+        return False, None
     finally:
         if server:
             try:
@@ -351,7 +386,7 @@ def send_email(to_email, company, linkedin="", name=None, email_type="initial", 
             except Exception:
                 pass
 
-    return all_success
+    return all_success, tracking_id
 
 
 # =================== TRACKING FUNCTIONS ====================
@@ -406,7 +441,7 @@ def send_initial_emails(contacts_df, tracking_df):
     if missing_columns:
         print(f"Missing required columns: {missing_columns}")
         print(f"   Found columns: {list(contacts_df.columns)}")
-        return 0, 0, 0
+        return 0, 0, 0, tracking_df
 
     for index, row in contacts_df.iterrows():
         company = str(row["Company"]).strip()
@@ -445,7 +480,8 @@ def send_initial_emails(contacts_df, tracking_df):
             print(f"   Name: {name}")
         print(f"   Time: {datetime.now().strftime('%H:%M:%S')}")
 
-        if send_email(email, company, linkedin, name, email_type="initial"):
+        success, tracking_id = send_email(email, company, linkedin, name, email_type="initial")
+        if success:
             new_row = {
                 "Company": company,
                 "Email": email,
@@ -454,7 +490,11 @@ def send_initial_emails(contacts_df, tracking_df):
                 "Date_Sent": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "Status": "Sent",
                 "Follow_Up_Count": 0,
-                "Last_Follow_Up_Date": ""
+                "Last_Follow_Up_Date": "",
+                "Tracking_ID": tracking_id if tracking_id else "",
+                "Opened": "",
+                "First_Opened_Date": "",
+                "Open_Count": ""
             }
             tracking_df = pd.concat([tracking_df, pd.DataFrame([new_row])], ignore_index=True)
             save_tracking(tracking_df)
@@ -528,10 +568,14 @@ def send_follow_ups(tracking_df):
             if pd.isna(follow_up_name) or str(follow_up_name).lower() == "nan":
                 follow_up_name = ""
 
-            if send_email(email, company, "", follow_up_name, email_type="follow_up", follow_up_attempt=follow_up_attempt):
+            success, tracking_id = send_email(email, company, "", follow_up_name, email_type="follow_up", follow_up_attempt=follow_up_attempt)
+            if success:
                 tracking_df.at[index, "Status"] = "Follow-Up Sent"
                 tracking_df.at[index, "Follow_Up_Count"] = follow_up_count + 1
                 tracking_df.at[index, "Last_Follow_Up_Date"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                # CRITICAL: Save the new tracking ID so follow-up opens can be tracked
+                if tracking_id:
+                    tracking_df.at[index, "Tracking_ID"] = tracking_id
                 save_tracking(tracking_df)
                 follow_up_sent += 1
 
@@ -561,6 +605,7 @@ def run_automation():
         print("MODE: REAL (Emails will be sent!)")
 
     print(f"DATA SOURCE: Local Excel File ({CONTACTS_FILE})")
+    print(f"TRACKING PIXEL: {PUBLIC_URL}/track/<id>")
     print("=" * 70)
 
     # Check resume
